@@ -573,16 +573,16 @@ static int wlbt_cfg_scan(struct wiphy *wiphy,
 	 * than waiting for a scan result that cannot arrive.
 	 */
 	if (w->peer_dead) {
-		dev_info(w->dev, "scan refused: peer dead\n");
-		return -EIO;
+		dev_dbg(w->dev, "scan refused: peer dead\n");
+		return -ENETDOWN;
 	}
 
 	if (!w->hip4_control) {
-		dev_info(w->dev, "scan refused: no hip4 control\n");
+		dev_dbg(w->dev, "scan refused: no hip4 control\n");
 		return -EIO;
 	}
 	if (w->scan_req) {
-		dev_info_ratelimited(w->dev, "scan refused: one is pending\n");
+		dev_dbg_ratelimited(w->dev, "scan refused: one is pending\n");
 		return -EBUSY;
 	}
 
@@ -594,7 +594,7 @@ static int wlbt_cfg_scan(struct wiphy *wiphy,
 	 * reporting a scan that will not happen.
 	 */
 	if (w->connected) {
-		dev_info_ratelimited(w->dev, "scan refused: connected\n");
+		dev_dbg_ratelimited(w->dev, "scan refused: connected\n");
 		return -EBUSY;
 	}
 
@@ -603,8 +603,8 @@ static int wlbt_cfg_scan(struct wiphy *wiphy,
 	 */
 	w->scan_id = 0x0100 | ((w->scan_id + 1) & 0xff);
 	ret = wlbt_mlme_add_scan(w, w->scan_id, request);
-	dev_info(w->dev, "scan: req id 0x%04x chans %d ssids %d ret %d\n",
-		 w->scan_id, request->n_channels, request->n_ssids, ret);
+	dev_dbg(w->dev, "scan: req id 0x%04x chans %d ssids %d ret %d\n",
+		w->scan_id, request->n_channels, request->n_ssids, ret);
 	if (ret)
 		return ret;
 
