@@ -230,7 +230,7 @@ Verified on the SM-A515F:
 | host SDP stress over BR/EDR | 80/80 requests on one link; 200/200 while 40 LE GATT reads ran |
 | host A2DP stream to phone | 6 s host stream; phone `bluez_input...` source `RUNNING`, no Bluetooth errors |
 | cold boot, host reconnect, A2DP stream | services active, bond and profiles persist, PipeWire source `RUNNING` |
-| A2DP playback to a paired headset | Realfit F2; 3 s 440 Hz tone on `bluez_output...` audible at 40% volume |
+| A2DP playback to a paired headset | Realfit F2; 440 Hz test tone and YouTube in a browser both audible through `bluez_output...`, no dropouts observed |
 | HFP profile connect and HCI SCO setup | Handsfree profile connects; eSCO setup returns `Unspecified Error (0x1f)` |
 | host LE link, 80 GATT reads | 80 `Device Name` responses on one connection, no ACL stall |
 | host LE Secure Connections pair | `Pairing successful`; both P-256 public keys and DHKey checks present, AES-CCM encryption enabled, bond saved |
