@@ -64,7 +64,9 @@ Working:
   ~47 Mbps down and 36-42 Mbps up to the internet.
 - **Bluetooth** - BSMHCP HCI transport, LE and BR/EDR discovery, LE
   advertising, LE Secure Connections pairing and bonds, and ACL data.
-  BlueZ powers the adapter at boot; no manual `hciconfig` step is needed.
+  A2DP playback to a paired headset works over the ACL transport; HFP/SCO
+  audio is not functional yet.  BlueZ powers the adapter at boot; no manual
+  `hciconfig` step is needed.
 - **ABOX bring-up** - the DISPAUD power domain, CMU_DISPAUD PLL and bus
   clocks, the ABOX Cortex-A7 firmware, GIC/IPC mailbox and the ABOX
   SysMMU.  Firmware, private, SFR and VSS windows are mapped; WLBT's BT
@@ -226,8 +228,10 @@ Verified on the SM-A515F:
 | `bluetoothctl advertise on` | one active advertising instance |
 | host `bluetoothctl pair` over BR/EDR | `Pairing successful`; both sides bonded and trusted |
 | host SDP stress over BR/EDR | 80/80 requests on one link; 200/200 while 40 LE GATT reads ran |
-| host A2DP stream to phone | 6 s host stream; phone `bluez_input...` → Dummy Output `RUNNING`, no Bluetooth errors |
-| cold boot, host reconnect, A2DP stream | services active, bond and profiles persist, phone sink `RUNNING` |
+| host A2DP stream to phone | 6 s host stream; phone `bluez_input...` source `RUNNING`, no Bluetooth errors |
+| cold boot, host reconnect, A2DP stream | services active, bond and profiles persist, PipeWire source `RUNNING` |
+| A2DP playback to a paired headset | Realfit F2; 3 s 440 Hz tone on `bluez_output...` audible at 40% volume |
+| HFP profile connect and HCI SCO setup | Handsfree profile connects; eSCO setup returns `Unspecified Error (0x1f)` |
 | host LE link, 80 GATT reads | 80 `Device Name` responses on one connection, no ACL stall |
 | host LE Secure Connections pair | `Pairing successful`; both P-256 public keys and DHKey checks present, AES-CCM encryption enabled, bond saved |
 | host LE reconnect with saved bond | existing SC bond reconnects without re-pairing |
@@ -305,10 +309,13 @@ every IPC message and is useful while bringing up the PCM path.
 
 Limitations:
 
-- A2DP sink/source are registered at boot and a host stream reaches the
-  phone's `bluez_input` node, but there is no ABOX PCM/ALSA path yet, so it
-  plays into `Dummy Output`.  HFP/SCO audio, AVDTP coexistence detection and
-  vendor-specific HCI commands are not implemented.
+- A2DP sink/source are registered at boot.  Playback to a paired headset
+  works: PipeWire exposes a `bluez_output...` sink and a test tone played
+  through it is audible.  The phone's `bluez_input...` source is the receive
+  side, not a playback path, and still has no local output.  HFP/SCO audio
+  is not functional: the Handsfree profile connects, but HCI eSCO setup
+  returns `Unspecified Error (0x1f)`, and ABOX has no PCM path yet.  AVDTP
+  coexistence detection and vendor-specific HCI commands are also missing.
 - LE Secure Connections needs the DRBG/ECDH helpers; the current kernel has
   them built in.  Legacy LE pairing works without them, but SC fails before
   the phone sends its public key.
