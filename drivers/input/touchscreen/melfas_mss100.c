@@ -9,11 +9,10 @@
  * DOWNSTREAM_READONLY/drivers/input/touchscreen/melfas/mss100/
  * (melfas_mss100.c, melfas_mss100_reg.h).
  *
- * This is the read-only bring-up stage: it powers the panel rail, waits for
- * the controller and reads its identification.  It deliberately does not
- * request the interrupt or register an input device yet, so that "does the
- * chip answer at all" is answered separately from "is the event decoding
- * right".
+ * It powers the panel rail, waits for the controller, reads its
+ * identification, enables interrupt-triggered events and reports them through
+ * the input subsystem.  Boards without the attention interrupt described in
+ * DT fall back to polling.
  */
 
 #include <linux/delay.h>
@@ -22,6 +21,7 @@
 #include <linux/input/mt.h>
 #include <linux/module.h>
 #include <linux/regulator/consumer.h>
+#include <linux/string.h>
 
 /* MIP pages and INFO offsets (MIP_R0_*, MIP_R1_INFO_* in the vendor header) */
 #define MSS100_R0_INFO			0x01
@@ -32,6 +32,10 @@
 #define MSS100_R0_EVENT			0x02
 #define MSS100_EVENT_PACKET_INFO	0x10
 #define MSS100_EVENT_PACKET_DATA	0x11
+
+#define MSS100_R0_CTRL			0x06
+#define MSS100_CTRL_EVENT_TRIGGER	0x11
+#define MSS100_TRIGGER_INTR		1
 
 #define MSS100_EVENT_FORMAT_16BYTE	0x01
 #define MSS100_EVENT_SIZE		16
@@ -75,24 +79,52 @@ struct mss100 {
 static int mss100_read(struct mss100 *ts, u8 page, u8 offset, u8 *buf, size_t len)
 {
 	u8 cmd[2] = { page, offset };
+	struct i2c_msg msgs[2] = {
+		{ .addr = ts->client->addr, .flags = 0, .buf = cmd, .len = sizeof(cmd) },
+		{ .addr = ts->client->addr, .flags = I2C_M_RD, .buf = buf, .len = len },
+	};
 	int ret, i;
 
 	for (i = 0; i < MSS100_I2C_RETRY; i++) {
-		ret = i2c_master_send(ts->client, cmd, sizeof(cmd));
-		if (ret == sizeof(cmd))
-			break;
-		dev_warn(ts->dev, "command %#x/%#x failed: %d\n", page,
-			 offset, ret);
-		usleep_range(1000, 2000);
-	}
-	if (ret != sizeof(cmd))
-		return ret < 0 ? ret : -EIO;
-
-	for (i = 0; i < MSS100_I2C_RETRY; i++) {
-		ret = i2c_master_recv(ts->client, buf, len);
-		if (ret == len)
+		ret = i2c_transfer(ts->client->adapter, msgs, ARRAY_SIZE(msgs));
+		if (ret == ARRAY_SIZE(msgs))
 			return 0;
 		dev_warn(ts->dev, "read %#x/%#x failed: %d\n", page, offset,
+			 ret);
+		usleep_range(1000, 2000);
+	}
+
+	return ret < 0 ? ret : -EIO;
+}
+
+/**
+ * mss100_write() - MIP write: send [page, offset, data...] in one transfer
+ * @ts: controller state
+ * @page: MIP page (MSS100_R0_*)
+ * @offset: offset within the page
+ * @buf: bytes to write
+ * @len: number of bytes to write
+ *
+ * Returns 0 on success or a negative error code.
+ */
+static int mss100_write(struct mss100 *ts, u8 page, u8 offset, const u8 *buf,
+			size_t len)
+{
+	u8 cmd[2 + 1];
+	int ret, i;
+
+	if (len > sizeof(cmd) - 2)
+		return -EINVAL;
+
+	cmd[0] = page;
+	cmd[1] = offset;
+	memcpy(&cmd[2], buf, len);
+
+	for (i = 0; i < MSS100_I2C_RETRY; i++) {
+		ret = i2c_master_send(ts->client, cmd, 2 + len);
+		if (ret == 2 + len)
+			return 0;
+		dev_warn(ts->dev, "write %#x/%#x failed: %d\n", page, offset,
 			 ret);
 		usleep_range(1000, 2000);
 	}
@@ -128,8 +160,18 @@ static void mss100_poll(struct work_struct *work)
 	if (mss100_read(ts, MSS100_R0_EVENT, MSS100_EVENT_PACKET_INFO, &info, 1))
 		return;
 
-	if (info & 0x80)
-		return;	/* alert packet, not touch data */
+	if (info & 0x80) {
+		count = info & 0x7f;
+		if (count && count <= sizeof(packet)) {
+			if (mss100_read(ts, MSS100_R0_EVENT,
+					MSS100_EVENT_PACKET_DATA, packet,
+					count))
+				return;
+			dev_dbg(ts->dev, "alert type %#x data %#x\n",
+				packet[0], packet[1]);
+		}
+		return;
+	}
 
 	count = info & 0x7f;
 	if (!count || count > MSS100_MAX_FINGERS)
@@ -174,9 +216,9 @@ static void mss100_poll(struct work_struct *work)
 }
 
 /*
- * The GPIO banks do not expose an interrupt domain on this SoC, so the
- * controller is polled instead of using its attention line.  Reading the
- * packet info byte is cheap and 10 ms matches a 100 Hz touch scan.
+ * The attention line is wired through the gpa0 wakeup EINT on this board.
+ * Keep the delayed-work path as a fallback for DTBs that do not describe
+ * the interrupt; it is not scheduled when the IRQ is available.
  */
 static void mss100_poll_work(struct work_struct *work)
 {
@@ -255,9 +297,21 @@ static int mss100_probe(struct i2c_client *client)
 				     "Failed to enable panel supply\n");
 
 	/*
-	 * The controller needs time after power-on before it answers; the
-	 * vendor only reads identification 5 s after probe for this reason.
+	 * The rail is boot-on, so enabling it again does not reset the
+	 * controller.  Cycle it explicitly: otherwise a controller left in
+	 * register-trigger mode by the boot chain never raises attention.
 	 */
+	if (regulator_is_enabled(ts->vdd)) {
+		regulator_disable(ts->vdd);
+		usleep_range(10000, 11000);
+	}
+
+	ret = regulator_enable(ts->vdd);
+	if (ret)
+		return dev_err_probe(&client->dev, ret,
+				     "Failed to enable panel supply\n");
+
+	/* The controller needs time after power-on before it answers. */
 	msleep(100);
 
 	ret = mss100_read(ts, MSS100_R0_INFO, MSS100_INFO_PRODUCT_NAME, name,
@@ -300,23 +354,42 @@ static int mss100_probe(struct i2c_client *client)
 		goto err_disable;
 
 	/*
-	 * Prefer the attention interrupt now that the GPA0 bank exposes its
-	 * EINT domain; fall back to polling if the line is not described.
+	 * Use the attention interrupt when DT describes it, and tell the
+	 * controller to assert it.  Fall back to polling if either setup step
+	 * is unavailable.
 	 */
 	if (client->irq > 0) {
+		u8 trigger = MSS100_TRIGGER_INTR;
+
 		ret = devm_request_threaded_irq(&client->dev, client->irq, NULL,
 						mss100_irq, IRQF_ONESHOT,
 						"mss100", ts);
 		if (ret) {
-			dev_err(&client->dev, "Failed to request IRQ: %d\n", ret);
-			goto err_disable;
+			dev_warn(&client->dev, "Failed to request IRQ %d: %d\n",
+				 client->irq, ret);
+		} else {
+			/* Drain an alert or touch packet left by the boot chain. */
+			mss100_poll(&ts->poll.work);
+
+			ret = mss100_write(ts, MSS100_R0_CTRL,
+					   MSS100_CTRL_EVENT_TRIGGER, &trigger,
+					   sizeof(trigger));
+			if (ret) {
+				dev_warn(&client->dev,
+					 "Failed to enable interrupt trigger: %d\n",
+					 ret);
+				devm_free_irq(&client->dev, client->irq, ts);
+			} else {
+				dev_info(&client->dev,
+					 "Touch reporting enabled (IRQ %d)\n",
+					 client->irq);
+				return 0;
+			}
 		}
-		dev_info(&client->dev, "Touch reporting enabled (IRQ %d)\n",
-			 client->irq);
-	} else {
-		schedule_delayed_work(&ts->poll, msecs_to_jiffies(10));
-		dev_info(&client->dev, "Touch reporting enabled (polled)\n");
 	}
+
+	schedule_delayed_work(&ts->poll, msecs_to_jiffies(10));
+	dev_info(&client->dev, "Touch reporting enabled (polled)\n");
 
 	return 0;
 

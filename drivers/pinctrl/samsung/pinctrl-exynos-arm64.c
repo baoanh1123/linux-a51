@@ -958,8 +958,8 @@ const struct samsung_pinctrl_of_match_data exynos850_of_data __initconst = {
 /*
  * Exynos9610 GPIO bank data from DOWNSTREAM_READONLY/drivers/pinctrl/samsung/
  * pinctrl-exynos-arm64.c:429-503. The register layouts match the Exynos850
- * alive/off types above. ALIVE gpa1/gpa2 wake IRQs use vendor EINT offsets
- * and direct SPI routes; other banks remain disabled.
+ * alive/off types above. The ALIVE gpa0/gpa1/gpa2 wake IRQs use vendor EINT
+ * offsets and direct SPI routes; other banks remain disabled.
  */
 static const struct samsung_pin_bank_data exynos9610_pin_banks0[] __initconst = {
 	{
@@ -973,7 +973,9 @@ static const struct samsung_pin_bank_data exynos9610_pin_banks0[] __initconst = 
 		.type = &exynos850_bank_type_alive,
 		.pctl_offset = 0x020,
 		.nr_pins = 8,
-		.eint_type = EINT_TYPE_NONE,
+		.eint_type = EINT_TYPE_WKUP,
+		.eint_offset = 0x00,
+		.eint_fltcon_offset = 0x00,
 		.name = "gpa0",
 	},
 	{

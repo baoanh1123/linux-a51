@@ -9,6 +9,7 @@
 #include <dt-bindings/clock/samsung,exynos9610-cmu.h>
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/thermal/thermal.h>
 
 /*
@@ -458,6 +459,8 @@
 	touchscreen@48 {
 		compatible = "melfas,mss100";
 		reg = <0x48>;
+		interrupt-parent = <&gpa0>;
+		interrupts = <0 IRQ_TYPE_LEVEL_LOW>;
 		pinctrl-names = "default";
 		pinctrl-0 = <&attn_irq>;
 		vdd-supply = <&tsp_ldo_en>;
