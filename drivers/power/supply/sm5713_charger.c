@@ -132,6 +132,7 @@
  * @charging:	cached charging state
  * @health:	cached health
  * @wdt_expired: cached watchdog expiry flag
+ * @wdt_recovery_logged: the current expiry was already reported
  */
 struct sm5713_charger {
 	struct device *dev;
@@ -150,6 +151,7 @@ struct sm5713_charger {
 	bool charging;
 	int health;
 	bool wdt_expired;
+	bool wdt_recovery_logged;
 	bool suspended;
 	bool wdtcntl_saved_valid;
 	u32 wdtcntl_saved;
@@ -175,6 +177,8 @@ static int sm5713_chg_update_bits(struct sm5713_charger *chg, u8 reg,
  */
 static int sm5713_chg_refresh(struct sm5713_charger *chg)
 {
+	bool was_charging = chg->charging;
+	bool was_expired = chg->wdt_expired;
 	u32 st1, st2;
 
 	if (sm5713_chg_read(chg, SM5713_CHG_STATUS1, &st1))
@@ -185,6 +189,16 @@ static int sm5713_chg_refresh(struct sm5713_charger *chg)
 	chg->vbus = st1 & SM5713_CHG_STATUS1_VBUS_POK;
 	chg->charging = st2 & SM5713_CHG_STATUS2_CHARGING;
 	chg->wdt_expired = st2 & SM5713_CHG_STATUS2_WDT_EXPIRED;
+	if (!chg->wdt_expired)
+		chg->wdt_recovery_logged = false;
+
+	/* These are the two ways charging silently ends despite VBUS. */
+	if (chg->wdt_expired && !was_expired)
+		dev_warn(chg->dev,
+			 "charger watchdog expired, charging may have stopped\n");
+	if (chg->vbus && was_charging && !chg->charging)
+		dev_info_ratelimited(chg->dev,
+				     "charging stopped while VBUS is present\n");
 
 	if (!(st1 & SM5713_CHG_STATUS1_VBUS_POK))
 		chg->health = POWER_SUPPLY_HEALTH_GOOD;
@@ -245,9 +259,16 @@ static void sm5713_chg_limit_work(struct work_struct *work)
 	struct sm5713_charger *chg =
 		container_of(to_delayed_work(work), struct sm5713_charger,
 			     limit_work);
+	bool was_active;
 
 	mutex_lock(&chg->lock);
+	was_active = chg->limit_active;
 	__sm5713_chg_update_limit(chg);
+	if (chg->limit_active != was_active && chg->vbus)
+		sm5713_chg_update_bits(chg, SM5713_CHG_CNTL1,
+				       SM5713_CHG_CNTL1_ENQ4FET,
+				       chg->limit_active ? 0 :
+				       SM5713_CHG_CNTL1_ENQ4FET);
 	mutex_unlock(&chg->lock);
 
 	if (!chg->suspended)
@@ -273,6 +294,21 @@ static void sm5713_chg_kick_watchdog(struct sm5713_charger *chg)
 	__sm5713_chg_update_limit(chg);
 
 	if (chg->vbus && !chg->limit_active) {
+		/*
+		 * A charger whose watchdog fired has usually fallen out of the
+		 * charging mode as well.  Put the mode back before feeding the
+		 * watchdog, otherwise the kick only re-arms a stopped charger.
+		 */
+		if (chg->wdt_expired) {
+			if (!chg->wdt_recovery_logged) {
+				dev_warn(chg->dev,
+					 "charger watchdog expired, re-entering charging mode\n");
+				chg->wdt_recovery_logged = true;
+			}
+			sm5713_chg_update_bits(chg, SM5713_CHG_CNTL2,
+					       SM5713_CHG_CNTL2_MODE_MASK,
+					       SM5713_CHG_OP_MODE_CHG_VBUS);
+		}
 		sm5713_chg_update_bits(chg, SM5713_CHG_CNTL1,
 				       SM5713_CHG_CNTL1_ENQ4FET,
 				       SM5713_CHG_CNTL1_ENQ4FET);
@@ -593,7 +629,10 @@ static int sm5713_chg_get_property(struct power_supply *psy,
 		val->intval = chg->vbus;
 		break;
 	case POWER_SUPPLY_PROP_HEALTH:
-		val->intval = chg->health;
+		if (chg->wdt_expired)
+			val->intval = POWER_SUPPLY_HEALTH_WATCHDOG_TIMER_EXPIRE;
+		else
+			val->intval = chg->health;
 		break;
 	case POWER_SUPPLY_PROP_CHARGE_TYPE:
 		val->intval = chg->charging ?

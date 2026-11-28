@@ -97,6 +97,26 @@ static int sm5713_fg_get_property(struct power_supply *psy,
 	int ret;
 
 	switch (psp) {
+	case POWER_SUPPLY_PROP_STATUS:
+		ret = regmap_read(fg->regmap, SM5713_FG_CURRENT, &reg);
+		if (ret)
+			return ret;
+		value = sm5713_fg_scale(reg);
+		if (reg & SM5713_FG_SIGN)
+			value = -value;
+		if (value > 0) {
+			val->intval = POWER_SUPPLY_STATUS_CHARGING;
+		} else {
+			int soc;
+
+			ret = sm5713_fg_read_soc(fg, &soc);
+			if (ret)
+				return ret;
+			val->intval = soc >= 1000 ?
+				POWER_SUPPLY_STATUS_FULL :
+				POWER_SUPPLY_STATUS_DISCHARGING;
+		}
+		return 0;
 	case POWER_SUPPLY_PROP_PRESENT:
 		val->intval = 1;
 		return 0;
@@ -133,6 +153,7 @@ static int sm5713_fg_get_property(struct power_supply *psy,
 }
 
 static enum power_supply_property sm5713_fg_props[] = {
+	POWER_SUPPLY_PROP_STATUS,
 	POWER_SUPPLY_PROP_PRESENT,
 	POWER_SUPPLY_PROP_CAPACITY,
 	POWER_SUPPLY_PROP_VOLTAGE_NOW,
