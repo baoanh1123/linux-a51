@@ -4,10 +4,10 @@ Mainline Linux support for the Samsung Galaxy A51, an Exynos 9611 phone.
 It boots into a full GPU-composited desktop: the kernel owns the display
 controller, the MIPI link and the AMOLED panel, the Mali-G72 runs under
 panfrost, and touchscreen, thermal sensors and the charger are all driven by
-mainline drivers.  Wi-Fi station mode works as well, including WPA3, and
-the same block now carries a working Bluetooth HCI transport.  The ABOX
-audio DSP boots under its SysMMU and accepts BT SCO enable requests, but
-there is no host sound card yet.
+mainline drivers.  Wi-Fi station mode works, and the same block carries a
+working Bluetooth HCI transport, including A2DP playback through PipeWire.
+The ABOX audio DSP boots under its SysMMU and accepts BT SCO enable requests,
+but there is no local ALSA/PCM sound card yet.
 
 ![Weston desktop with Xwayland, htop and a Wayland terminal](screenshots/a51-desktop.png)
 
@@ -66,14 +66,16 @@ Working:
   advertising, LE Secure Connections pairing and bonds, and ACL data.
   A2DP playback to a paired headset works over the ACL transport; HFP/SCO
   audio is not functional yet.  BlueZ powers the adapter at boot; no manual
-  `hciconfig` step is needed.
+  `hciconfig` step is needed.  `CONFIG_RFKILL=y` gives `hci0` an rfkill node,
+  so the Phosh Bluetooth toggle works through `gsd-rfkill` as well.
 - **ABOX bring-up** - the DISPAUD power domain, CMU_DISPAUD PLL and bus
   clocks, the ABOX Cortex-A7 firmware, GIC/IPC mailbox and the ABOX
   SysMMU.  Firmware, private, SFR and VSS windows are mapped; WLBT's BT
   SCO buffer is mapped at IOVA `0xb0000000` and SCO enable succeeds in
   both directions.  There is no PCM/RDMA/WDMA path or ALSA card yet.
 - **Desktops** - Weston with Xwayland, Sway, Phosh and KDE Plasma Mobile all
-  render on the panel.
+  render on the panel.  In Phosh, brightness, Bluetooth, Wi-Fi and the volume
+  slider are functional (see *Phosh controls* below).
 
 Not supported yet:
 
@@ -87,6 +89,88 @@ Not supported yet:
   are therefore not functional; A2DP playback over the ACL transport works
   when a media session is running.
 - Cameras, modem and NFC - untouched subsystems.
+
+## Phosh controls
+
+Phosh 0.59 with GNOME Settings Daemon 51 is the UI used here.  The phone
+has no non-root desktop user: Phosh runs as root, and several system-side
+details make its controls work.
+
+Brightness goes through `org.freedesktop.login1.Session.SetBrightness` after
+Phosh resolves `org.gnome.Shell.Brightness`.  logind only accepts the call
+from a process in the active, seated session, so a root Phosh unit also needs
+the seat fix:
+
+```ini
+# /etc/systemd/system/phosh.service.d/root.conf
+[Service]
+User=root
+```
+
+```ini
+# /etc/systemd/user/mobi.phosh.Shell.service.d/seat.conf
+[Service]
+ExecStartPost=-/usr/local/sbin/phosh-seat-fix
+```
+
+`/usr/local/sbin/phosh-seat-fix` finds `seat0` and `tty7`, reads the session
+id from logind, and moves the `phosh` PID into `session-<id>.scope`.  After a
+restart the process cgroup is, for example,
+`/user.slice/user-0.slice/session-2.scope`; `GetSessionByPID` then resolves
+to the active seat and `SetBrightness` succeeds.
+
+UPower needs user namespacing disabled and a boot target:
+
+```ini
+# /etc/systemd/system/upower.service.d/no-userns.conf
+[Service]
+PrivateUsers=no
+```
+
+```ini
+# /etc/systemd/system/upower.service.d/boot.conf
+[Install]
+WantedBy=multi-user.target
+```
+
+Without `PrivateUsers=no`, UPower fails with
+`Failed to set up user namespacing: Invalid argument`; with it, the SM5713
+fuel gauge appears as a battery and Phosh shows charge state.
+
+The Bluetooth toggle in Phosh is driven by `org.gnome.SettingsDaemon.Rfkill`,
+not directly by BlueZ.  The kernel needs `CONFIG_RFKILL=y` so the HCI core
+registers `rfkill1` for `hci0`; then `gsd-rfkill` reports
+`BluetoothHasAirplaneMode=true` and toggling `BluetoothAirplaneMode` actually
+powers the adapter.  `/dev/rfkill` and `/sys/class/rfkill` exist; the `rfkill`
+CLI is not required.
+
+Wi-Fi in the UI needs NetworkManager to own `wlan0` through the
+wpa_supplicant D-Bus backend; the stock service's `-x` (D-Bus disabled) must
+be overridden:
+
+```ini
+# /etc/systemd/system/wpa_supplicant.service.d/no-x.conf
+[Service]
+ExecStart=
+ExecStart=/usr/sbin/wpa_supplicant -u -O "DIR=/run/wpa_supplicant GROUP=netdev"
+```
+
+The saved profile used for the UI test is WPA2-PSK with `pmf disable`;
+NetworkManager then shows the normal Wi-Fi panel and connects at boot.
+
+The volume slider uses PipeWire, PipeWire-Pulse and WirePlumber.  Because
+they run as root, their socket units need `ConditionUser=` overrides:
+
+```ini
+# /etc/systemd/user/pipewire.socket.d/root-session.conf
+# /etc/systemd/user/pipewire-pulse.socket.d/root-session.conf
+[Unit]
+ConditionUser=
+```
+
+With the root `pipewire`, `pipewire-pulse` and `wireplumber` services
+enabled, `Phone Shell Volume Control` binds to the default sink; a paired
+A2DP headset appears as a `bluez_output...` sink and the slider controls it.
 
 ## Wi-Fi
 
