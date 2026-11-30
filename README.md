@@ -1,13 +1,19 @@
 # Linux on the Samsung Galaxy A51 (SM-A515F)
 
+> **Project status: discontinued.** The SM-A515F used for this port is
+> physically broken, so development, hardware debugging and verification
+> cannot continue. The tree is preserved as the last state reached; the
+> TAS2562 speaker path and the instant-reboot issue remain unresolved.
+
 Mainline Linux support for the Samsung Galaxy A51, an Exynos 9611 phone.
 It boots into a full GPU-composited desktop: the kernel owns the display
 controller, the MIPI link and the AMOLED panel, the Mali-G72 runs under
 panfrost, and touchscreen, thermal sensors and the charger are all driven by
 mainline drivers.  Wi-Fi station mode works, and the same block carries a
 working Bluetooth HCI transport, including A2DP playback through PipeWire.
-The ABOX audio DSP boots under its SysMMU and accepts BT SCO enable requests,
-but there is no local ALSA/PCM sound card yet.
+The ABOX audio DSP boots under its SysMMU and a playback-only ALSA card is
+wired to the RT5665 headphone path, but audible output was never verified;
+the speaker amplifier and capture paths are not implemented.
 
 ![Weston desktop with Xwayland, htop and a Wayland terminal](screenshots/a51-desktop.png)
 
@@ -72,7 +78,9 @@ Working:
   clocks, the ABOX Cortex-A7 firmware, GIC/IPC mailbox and the ABOX
   SysMMU.  Firmware, private, SFR and VSS windows are mapped; WLBT's BT
   SCO buffer is mapped at IOVA `0xb0000000` and SCO enable succeeds in
-  both directions.  There is no PCM/RDMA/WDMA path or ALSA card yet.
+  both directions.  A local playback-only ALSA card is registered over
+  RDMA0/UAIF0 for the RT5665 headphone path, but its output was not
+  verified audible; speaker, capture, and SCO PCM still have no usable path.
 - **Desktops** - Weston with Xwayland, Sway, Phosh and KDE Plasma Mobile all
   render on the panel.  In Phosh, brightness, Bluetooth, Wi-Fi and the volume
   slider are functional (see *Phosh controls* below).
@@ -83,12 +91,25 @@ Not supported yet:
   only s2idle works.
 - **USB host / OTG** - the controller is fixed to peripheral mode. The boost
   and MUIC switching are in place, the role switch is not wired up yet.
-- **Audio (ABOX PCM)** - the DSP boots and BT SCO can be enabled, but the
-  PCM/RDMA/WDMA path, UAIF/codec routing and a host ALSA card are not
-  implemented.  Bluetooth SCO/HFP audio and AVDTP coexistence detection
-  are therefore not functional; A2DP playback over the ACL transport works
-  when a media session is running.
+- **Audio (speaker, capture, SCO)** - ABOX PCM playback through the RT5665
+  headphone path is implemented and reaches the firmware, but audible output
+  was never verified.  The A51 speaker is a TAS2562 on the CMGP HSI2C bus and
+  UAIF2; the CMGP I2C controller was brought up, but the TAS2562 never
+  acknowledged on the bus, so the speaker path was never completed.  There
+  is no capture PCM, and Bluetooth SCO/HFP audio plus AVDTP coexistence
+  detection are still non-functional; A2DP playback over the ACL transport
+  works when a media session is running.
 - Cameras, modem and NFC - untouched subsystems.
+
+## Known issues
+
+- **Instant reboot** - the device can reboot instantly and without warning.
+  The trigger and root cause are not understood yet, so this is not fixed.
+  Treat the port as unstable until the reboot is diagnosed.
+- **Speaker (TAS2562)** - the internal speaker was never brought up.  The
+  amplifier did not acknowledge at 0x4c on the CMGP HSI2C bus, even after
+  fixing the controller IRQ/variant, so the sound card failed to instantiate.
+  The cause was not found before the device broke.
 
 ## Phosh controls
 
@@ -375,10 +396,66 @@ BT SCO spk on: iova=0xb0000000 ret=0
 BT SCO mic on: iova=0xb0000000 ret=0
 ```
 
-The driver stops after SCO enable.  There is no PCM/RDMA/WDMA task and no
-ALSA card, so HFP/SCO audio is not audible yet.  The HCI transport drops
+HFP/SCO audio is still not audible.  The HCI transport drops
 `HCI_SCODATA_PKT` because this platform carries SCO samples through the
 ABOX shared-memory interface, not the BSMHCP rings.
+
+### ABOX PCM playback
+
+> The final tree moved this link to the TAS2562 speaker amplifier on the
+> CMGP HSI2C bus and UAIF2, but the amplifier never acknowledged, so the
+> card does not instantiate in the last image.  The RT5665 notes below
+> describe the earlier headphone attempt and are kept for reference; its
+> output was never verified audible either.
+
+The module also registers a playback-only ASoC card, `Galaxy A51`
+(`hw:0,0`).  It is a `simple-audio-card` link with `abox-uaif0` as the
+CPU DAI and the RT5665 on i2c-6 as the codec; the ABOX is bit-clock and
+frame master.  The driver opens ABOX channel 0 with
+`PCM_PLTDAI_OPEN`, maps the ALSA buffer at the firmware's fixed IOVA
+`0x91000000`, sends `PCM_SET_BUFFER` and `PCM_PLTDAI_HW_PARAMS`, then
+`PREPARE` and `TRIGGER`.  The RT5665 path needs its output unmuted once:
+
+```sh
+amixer -c 0 cset name='DAC L1 Source' DAC1
+amixer -c 0 cset name='DAC R1 Source' DAC1
+amixer -c 0 cset numid=182 on   # HPO Playback Switch
+amixer -c 0 cset numid=1 15    # Headphone Playback Volume
+amixer -c 0 cset numid=5 175   # DAC1 Playback Volume
+alsactl store
+```
+
+The two `DAC L1/R1 Source` settings are essential: the codec defaults
+them to `Stereo1 DAC Mixer`, whose input switches are off.  With that
+default DAPM leaves the whole DAC/headphone path powered down even though
+the PCM stream is running, and the result is silence.  The rootfs overlay
+installs `a51-audio-routing.service`, which applies the routing at boot
+and only seeds the headphone volume when it is muted.
+
+ACP exposes only the `off` and `pro-audio` profiles for this card because
+there is no UCM configuration.  WirePlumber's `find-best-profile` ignores
+`pro-audio`, so without a rule the card stays off and Phosh only offers
+`Dummy Output`.  The rootfs overlay installs
+`/etc/wireplumber/wireplumber.conf.d/51-a51-audio.conf`, which selects
+`pro-audio`; PipeWire then creates
+`alsa_output.platform-sound.pro-output-0` as the default stereo 48 kHz
+sink.  Check it with:
+
+```sh
+pactl list cards | grep 'Active Profile'
+pactl list short sinks
+```
+
+The firmware has not delivered a `PCM_PLTDAI_POINTER` message in any test;
+the only recurring interrupt is hardware interrupt 11, `RDMA0_BUF_EMPTY`.
+That is a DMA event, not an IPC mailbox message, so the handler does not
+read or acknowledge the RX mailbox for it.  Because no firmware pointer is
+available, a paced work item advances the ALSA pointer one period at a time;
+`aplay` of a 5-second file then takes 5.4 seconds and completes without an
+XRUN.  This is a fallback rather than the real pointer protocol, and a
+stream still raises roughly 5.5k DMA-empty interrupts per second.  Audible
+headphone output therefore still needs a listening check, and the DMA-empty
+storm and TAS2562 speaker path remain open.
 
 WLBT carries a `softdep ... pre: exynos9610_abox`, so the DSP is up before
 the Bluetooth service starts.  ABOX itself needs:

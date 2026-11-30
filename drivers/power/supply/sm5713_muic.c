@@ -284,7 +284,8 @@ static const struct power_supply_desc sm5713_muic_desc = {
 	.num_properties	= ARRAY_SIZE(sm5713_muic_props),
 	.get_property	= sm5713_muic_get_property,
 	.property_is_writeable = sm5713_muic_property_is_writeable,
-	.usb_types	= BIT(POWER_SUPPLY_USB_TYPE_SDP) |
+	.usb_types	= BIT(POWER_SUPPLY_USB_TYPE_UNKNOWN) |
+			  BIT(POWER_SUPPLY_USB_TYPE_SDP) |
 			  BIT(POWER_SUPPLY_USB_TYPE_DCP) |
 			  BIT(POWER_SUPPLY_USB_TYPE_CDP),
 };

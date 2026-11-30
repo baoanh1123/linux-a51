@@ -174,6 +174,21 @@
 						regulator-always-on;
 					};
 
+					/* RT5665 AVDD (3.3 V) and MICVDD (1.8 V). */
+					l40_reg: LDO40 {
+						regulator-name = "vdd_ldo40";
+						regulator-min-microvolt = <3300000>;
+						regulator-max-microvolt = <3300000>;
+						regulator-always-on;
+					};
+
+					l42_reg: LDO42 {
+						regulator-name = "vdd_ldo42";
+						regulator-min-microvolt = <1800000>;
+						regulator-max-microvolt = <1800000>;
+						regulator-always-on;
+					};
+
 					/*
 					 * vdd_g3d: always-on in the PMIC, so it has no
 					 * enable control here.  The GPU OPP table in the
@@ -858,7 +873,7 @@
 		reg = <0x0 0x11c20000 0x1000>;
 
 		/* Bank names: DOWNSTREAM_READONLY/drivers/pinctrl/samsung/pinctrl-exynos-arm64.c:438-466. */
-		gpm0-gpio-bank {
+		gpm0: gpm0-gpio-bank {
 			gpio-controller;
 			#gpio-cells = <2>;
 		};
@@ -868,12 +883,12 @@
 			#gpio-cells = <2>;
 		};
 
-		gpm2-gpio-bank {
+		gpm2: gpm2-gpio-bank {
 			gpio-controller;
 			#gpio-cells = <2>;
 		};
 
-		gpm3-gpio-bank {
+		gpm3: gpm3-gpio-bank {
 			gpio-controller;
 			#gpio-cells = <2>;
 		};
@@ -1320,6 +1335,27 @@
 		pinctrl-0 = <&i2c6_bus>;
 		clock-names = "i2c";
 		clocks = <&cmu_peri CLK_PERI_I2C_6_QCH>;
+		status = "disabled";
+	};
+
+	/*
+	 * CMGP USI_0 I2C (HSI2C3): DOWNSTREAM_READONLY/arch/arm64/boot/dts/
+	 * exynos/exynos9610.dts:944-955.  The CMGP I2C divider runs from the
+	 * 30 MHz RCO clock at divider 1; the QCH gate is modelled in
+	 * clk-exynos9610.c.
+	 */
+	hsi2c_3: i2c@11d10000 {
+		compatible = "samsung,exynos9610-hsi2c", "samsung,exynos7-hsi2c";
+		reg = <0x0 0x11d10000 0x1000>;
+		interrupts = <GIC_SPI 273 IRQ_TYPE_LEVEL_HIGH>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		clock-frequency = <400000>;
+		clock-names = "hsi2c";
+		clocks = <&cmu_cmgp CLK_CMGP_I2C_QCH>;
+		samsung,usi-i2c-v2;
+		pinctrl-names = "default";
+		pinctrl-0 = <&hsi2c3_bus>;
 		status = "disabled";
 	};
 

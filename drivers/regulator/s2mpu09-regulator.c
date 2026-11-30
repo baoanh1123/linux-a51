@@ -247,6 +247,9 @@ static const struct s2mpu09_rail_info {
 	{ "LDO12", S2MPU09_PMIC_TYPE_PMIC, 0x45, 0x45, S2MPU09_RAIL_LDO,  700000, 12500,  850000, false },
 	{ "LDO13", S2MPU09_PMIC_TYPE_PMIC, 0x46, 0x46, S2MPU09_RAIL_LDO,  700000, 25000, 1800000, false },
 	{ "LDO14", S2MPU09_PMIC_TYPE_PMIC, 0x47, 0x47, S2MPU09_RAIL_LDO, 1800000, 25000, 3000000, false },
+	/* Audio codec supplies on the Galaxy A51: 3.3 V AVDD, 1.8 V MICVDD. */
+	{ "LDO40", S2MPU09_PMIC_TYPE_PMIC, 0x61, 0x61, S2MPU09_RAIL_LDO, 1800000, 25000, 3300000, false },
+	{ "LDO42", S2MPU09_PMIC_TYPE_PMIC, 0x63, 0x63, S2MPU09_RAIL_LDO,  700000, 25000, 1800000, false },
 	/*
 	 * vdd_g3d: selector written directly to B5OUT.  The selector base is
 	 * 300 mV for every S2MPU09 buck, so min_uv here must stay at that base

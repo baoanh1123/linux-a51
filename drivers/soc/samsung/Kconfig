@@ -133,8 +133,9 @@ config EXYNOS9610_DISPAUD_PD
 	  registers and the ABOX SRAM are unreachable while the domain is off.
 
 config EXYNOS9610_ABOX
-	tristate "Exynos 9610 ABOX bring-up"
+	tristate "Exynos 9610 ABOX audio"
 	depends on ARCH_EXYNOS || COMPILE_TEST
+	depends on SND_SOC
 	help
-	  Program the audio PLL and bus clocks and probe the ABOX DSP block.
-	  This is a bring-up driver, not a sound card yet.
+	  Program the audio PLL and bus clocks, probe the ABOX DSP block and
+	  expose its RDMA playback path and UAIF0 DAI as an ASoC component.
